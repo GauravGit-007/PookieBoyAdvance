@@ -325,19 +325,34 @@ GameBoyAdvanceMMU.prototype.clear = function() {
 	];
 };
 
+GameBoyAdvanceMMU.prototype.STATE_FIELDS = [
+	'waitstates', 'waitstatesSeq', 'waitstates32', 'waitstatesSeq32',
+	'waitstatesPrefetch', 'waitstatesPrefetch32'
+];
+
 GameBoyAdvanceMMU.prototype.freeze = function() {
-	return {
-		'ram': Serializer.prefix(this.memory[this.REGION_WORKING_RAM].buffer),
-		'iram': Serializer.prefix(this.memory[this.REGION_WORKING_IRAM].buffer),
-		'save': this.save ? Serializer.prefix(this.save.buffer) : null
-	};
+	var frost = Snapshot.pick(this, this.STATE_FIELDS);
+	var gpio = this.memory[this.REGION_CART0].gpio;
+	frost.ram = this.memory[this.REGION_WORKING_RAM].buffer.slice(0);
+	frost.iram = this.memory[this.REGION_WORKING_IRAM].buffer.slice(0);
+	frost.save = this.save.freeze();
+	frost.gpio = gpio ? gpio.freeze() : null;
+	return frost;
 };
 
 GameBoyAdvanceMMU.prototype.defrost = function(frost) {
-	this.memory[this.REGION_WORKING_RAM].replaceData(frost.ram);
-	this.memory[this.REGION_WORKING_IRAM].replaceData(frost.iram);
-	if (this.save && frost.save) {
-		this.save.replaceData(frost.save);
+	var rom = this.memory[this.REGION_CART0];
+	Snapshot.restore(this, frost, this.STATE_FIELDS);
+	this.memory[this.REGION_WORKING_RAM].replaceData(frost.ram.slice(0));
+	this.memory[this.REGION_WORKING_IRAM].replaceData(frost.iram.slice(0));
+	this.save.defrost(frost.save);
+	if (frost.gpio) {
+		if (!rom.gpio) {
+			rom.gpio = this.allocGPIO(rom);
+		}
+		rom.gpio.defrost(frost.gpio);
+	} else {
+		rom.gpio = null;
 	}
 };
 
@@ -740,7 +755,8 @@ GameBoyAdvanceMMU.prototype.serviceDma = function(number, info) {
 	info.nextDest = dest | (destRegion << this.BASE_OFFSET);
 	info.nextCount = wordsRemaining;
 
-	if (!info.repeat) {
+	// Immediate transfers run once, the repeat bit has no effect on them
+	if (!info.repeat || info.timing == this.DMA_TIMING_NOW) {
 		info.enable = false;
 
 		// Clear the enable bit in memory

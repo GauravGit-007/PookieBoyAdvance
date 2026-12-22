@@ -75,6 +75,39 @@ function GameBoyAdvanceOAM(size) {
 
 GameBoyAdvanceOAM.prototype = Object.create(MemoryAligned16.prototype);
 
+GameBoyAdvanceOAM.prototype.OBJ_FIELDS = [
+	'x', 'y', 'scalerot', 'doublesize', 'disable', 'mode', 'mosaic', 'multipalette',
+	'shape', 'size', 'scalerotParam', 'hflip', 'vflip', 'tileBase', 'priority', 'palette',
+	'cachedWidth', 'cachedHeight'
+];
+
+// The decoded sprites are saved along with the raw memory. They depend on the
+// order the game wrote the attributes in, so they can't be rebuilt from it.
+GameBoyAdvanceOAM.prototype.freeze = function() {
+	return {
+		'memory': this.buffer.slice(0),
+		'scalerot': Snapshot.clone(this.scalerot),
+		'objs': this.objs.map(function(obj) {
+			var frost = Snapshot.pick(obj, this.OBJ_FIELDS);
+			frost.affine = obj.drawScanline == obj.drawScanlineAffine;
+			return frost;
+		}, this)
+	};
+};
+
+GameBoyAdvanceOAM.prototype.defrost = function(frost) {
+	this.buffer.set(frost.memory);
+	for (var i = 0; i < this.scalerot.length; ++i) {
+		Object.assign(this.scalerot[i], frost.scalerot[i]);
+	}
+	for (i = 0; i < this.objs.length; ++i) {
+		var obj = this.objs[i];
+		Snapshot.restore(obj, frost.objs[i], this.OBJ_FIELDS);
+		obj.scalerotOam = this.scalerot[obj.scalerotParam];
+		obj.drawScanline = frost.objs[i].affine ? obj.drawScanlineAffine : obj.drawScanlineNormal;
+	}
+};
+
 GameBoyAdvanceOAM.prototype.overwrite = function(memory) {
 	for (var i = 0; i < (this.buffer.byteLength >> 1); ++i) {
 		this.store16(i << 1, memory[i]);
@@ -181,6 +214,37 @@ GameBoyAdvancePalette.prototype.overwrite = function(memory) {
 	}
 };
 
+GameBoyAdvancePalette.prototype.freeze = function() {
+	return {
+		'colors': this.colors.map(function(bank) { return Uint16Array.from(bank); }),
+		'adjustedColors': this.adjustedColors.map(function(bank) { return Uint16Array.from(bank); }),
+		'blendY': this.blendY,
+		'dark': this.adjustColor == this.adjustColorDark,
+		// Which layers are currently drawn with faded colors
+		'adjustedLayers': this.passthroughColors.map(function(bank) {
+			return this.adjustedColors.indexOf(bank) >= 0;
+		}, this)
+	};
+};
+
+GameBoyAdvancePalette.prototype.defrost = function(frost) {
+	for (var bank = 0; bank < 2; ++bank) {
+		for (var i = 0; i < 0x100; ++i) {
+			this.colors[bank][i] = frost.colors[bank][i];
+			this.adjustedColors[bank][i] = frost.adjustedColors[bank][i];
+		}
+	}
+	this.blendY = frost.blendY;
+	this.adjustColor = frost.dark ? this.adjustColorDark : this.adjustColorBright;
+	frost.adjustedLayers.forEach(function(adjusted, layer) {
+		if (adjusted) {
+			this.makeSpecialPalette(layer);
+		} else {
+			this.makeNormalPalette(layer);
+		}
+	}, this);
+};
+
 GameBoyAdvancePalette.prototype.loadU8 = function(offset) {
 	return (this.loadU16(offset) >> (8 * (offset & 1))) & 0xFF;
 };
@@ -200,6 +264,7 @@ GameBoyAdvancePalette.prototype.load32 = function(offset) {
 GameBoyAdvancePalette.prototype.store16 = function(offset, value) {
 	var type = (offset & 0x200) >> 9;
 	var index = (offset & 0x1FF) >> 1;
+	value &= 0xFFFF;
 	this.colors[type][index] = value;
 	this.adjustedColors[type][index] = this.adjustColor(value);
 };
@@ -854,128 +919,52 @@ GameBoyAdvanceSoftwareRenderer.prototype.clearSubsets = function(mmu, regions) {
 };
 
 
+GameBoyAdvanceSoftwareRenderer.prototype.STATE_FIELDS = [
+	'backgroundMode', 'displayFrameSelect', 'hblankIntervalFree', 'objCharacterMapping',
+	'forcedBlank', 'win0', 'win1', 'objwin', 'vcount',
+	'win0Left', 'win0Right', 'win1Left', 'win1Right',
+	'win0Top', 'win0Bottom', 'win1Top', 'win1Bottom',
+	'windows', 'target1', 'target2', 'blendMode', 'blendA', 'blendB', 'blendY',
+	'bgMosaicX', 'bgMosaicY', 'objMosaicX', 'objMosaicY',
+	'objwinActive', 'alphaEnabled'
+];
+
+GameBoyAdvanceSoftwareRenderer.prototype.BG_FIELDS = [
+	'enabled', 'priority', 'charBase', 'mosaic', 'multipalette', 'screenBase',
+	'overflow', 'size', 'x', 'y', 'refx', 'refy', 'dx', 'dmx', 'dy', 'dmy', 'sx', 'sy'
+];
+
 GameBoyAdvanceSoftwareRenderer.prototype.freeze = function() {
-	var palette = new Uint16Array(512);
-	for (var i = 0; i < 512; ++i) {
-		palette[i] = this.palette.loadU16(i << 1);
-	}
-	return {
-		'palette': Serializer.prefix(palette.buffer),
-		'vram': Serializer.prefix(this.vram.buffer.buffer),
-		'oam': Serializer.prefix(this.oam.buffer.buffer),
-		'backgroundMode': this.backgroundMode,
-		'displayFrameSelect': this.displayFrameSelect,
-		'hblankIntervalFree': this.hblankIntervalFree,
-		'objCharacterMapping': this.objCharacterMapping,
-		'forcedBlank': this.forcedBlank,
-		'win0': this.win0,
-		'win1': this.win1,
-		'objwin': this.objwin,
-		'win0Left': this.win0Left,
-		'win0Right': this.win0Right,
-		'win1Left': this.win1Left,
-		'win1Right': this.win1Right,
-		'win0Top': this.win0Top,
-		'win0Bottom': this.win0Bottom,
-		'win1Top': this.win1Top,
-		'win1Bottom': this.win1Bottom,
-		'windows': this.windows,
-		'target1': this.target1,
-		'target2': this.target2,
-		'blendMode': this.blendMode,
-		'blendA': this.blendA,
-		'blendB': this.blendB,
-		'blendY': this.blendY,
-		'bgMosaicX': this.bgMosaicX,
-		'bgMosaicY': this.bgMosaicY,
-		'objMosaicX': this.objMosaicX,
-		'objMosaicY': this.objMosaicY,
-		'bg': this.bg.map(function(bg) {
-			return {
-				enabled: bg.enabled,
-				priority: bg.priority,
-				charBase: bg.charBase,
-				mosaic: bg.mosaic,
-				multipalette: bg.multipalette,
-				screenBase: bg.screenBase,
-				overflow: bg.overflow,
-				size: bg.size,
-				x: bg.x,
-				y: bg.y,
-				refx: bg.refx,
-				refy: bg.refy,
-				dx: bg.dx,
-				dmx: bg.dmx,
-				dy: bg.dy,
-				dmy: bg.dmy,
-				sx: bg.sx,
-				sy: bg.sy
-			};
-		})
-	};
+	var frost = Snapshot.pick(this, this.STATE_FIELDS);
+	frost.palette = this.palette.freeze();
+	frost.vram = this.vram.buffer.slice(0);
+	frost.oam = this.oam.freeze();
+	frost.bg = this.bg.map(function(bg) {
+		var layer = Snapshot.pick(bg, this.BG_FIELDS);
+		layer.drawMode = this.bgModes.indexOf(bg.drawScanline);
+		return layer;
+	}, this);
+	frost.objEnabled = this.objLayers.map(function(layer) { return layer.enabled; });
+	frost.objwinEnabled = this.objwinLayer.enabled;
+	frost.pixels = this.pixelData.data.slice(0);
+	return frost;
 };
 
 GameBoyAdvanceSoftwareRenderer.prototype.defrost = function(frost) {
-	this.palette.overwrite(new Uint16Array(frost.palette));
-	this.vram.insert(0, new Uint16Array(frost.vram));
-	this.oam.overwrite(new Uint16Array(frost.oam));
-
-	this.backgroundMode = frost.backgroundMode;
-	this.displayFrameSelect = frost.displayFrameSelect;
-	this.hblankIntervalFree = frost.hblankIntervalFree;
-	this.objCharacterMapping = frost.objCharacterMapping;
-	this.forcedBlank = frost.forcedBlank;
-	this.win0 = frost.win0;
-	this.win1 = frost.win1;
-	this.objwin = frost.objwin;
-
-	this.win0Left = frost.win0Left;
-	this.win0Right = frost.win0Right;
-	this.win1Left = frost.win1Left;
-	this.win1Right = frost.win1Right;
-	this.win0Top = frost.win0Top;
-	this.win0Bottom = frost.win0Bottom;
-	this.win1Top = frost.win1Top;
-	this.win1Bottom = frost.win1Bottom;
-
-	this.windows = frost.windows;
-	this.target1 = frost.target1;
-	this.target2 = frost.target2;
-	this.blendMode = frost.blendMode;
-	this.blendA = frost.blendA;
-	this.blendB = frost.blendB;
-	this.blendY = frost.blendY;
-
-	this.bgMosaicX = frost.bgMosaicX;
-	this.bgMosaicY = frost.bgMosaicY;
-	this.objMosaicX = frost.objMosaicX;
-	this.objMosaicY = frost.objMosaicY;
-
-	for (var i = 0; i < 4; ++i) {
-		var bg = this.bg[i];
-		var fbg = frost.bg[i];
-		bg.enabled = fbg.enabled;
-		bg.priority = fbg.priority;
-		bg.charBase = fbg.charBase;
-		bg.mosaic = fbg.mosaic;
-		bg.multipalette = fbg.multipalette;
-		bg.screenBase = fbg.screenBase;
-		bg.overflow = fbg.overflow;
-		bg.size = fbg.size;
-		bg.x = fbg.x;
-		bg.y = fbg.y;
-		bg.refx = fbg.refx;
-		bg.refy = fbg.refy;
-		bg.dx = fbg.dx;
-		bg.dmx = fbg.dmx;
-		bg.dy = fbg.dy;
-		bg.dmy = fbg.dmy;
-		bg.sx = fbg.sx;
-		bg.sy = fbg.sy;
-	}
-
-	this.palette.resetPalettes();
-	this.resetLayers();
+	Snapshot.restore(this, frost, this.STATE_FIELDS);
+	this.palette.defrost(frost.palette);
+	this.vram.insert(0, frost.vram);
+	this.oam.defrost(frost.oam);
+	this.bg.forEach(function(bg, i) {
+		Snapshot.restore(bg, frost.bg[i], this.BG_FIELDS);
+		bg.drawScanline = this.bgModes[frost.bg[i].drawMode];
+	}, this);
+	this.objLayers.forEach(function(layer, i) {
+		layer.enabled = frost.objEnabled[i];
+	});
+	this.objwinLayer.enabled = frost.objwinEnabled;
+	this.drawLayers.sort(this.layerComparator);
+	this.pixelData.data.set(frost.pixels);
 };
 
 GameBoyAdvanceSoftwareRenderer.prototype.setBacking = function(backing) {

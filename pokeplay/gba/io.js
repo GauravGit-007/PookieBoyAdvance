@@ -156,13 +156,11 @@ GameBoyAdvanceIO.prototype.clear = function() {
 };
 
 GameBoyAdvanceIO.prototype.freeze = function() {
-	return {
-		'registers': Serializer.prefix(this.registers.buffer)
-	};
+	return Snapshot.pick(this, ['registers']);
 };
 
 GameBoyAdvanceIO.prototype.defrost = function(frost) {
-	this.registers = new Uint16Array(frost.registers);
+	Snapshot.restore(this, frost, ['registers']);
 };
 
 GameBoyAdvanceIO.prototype.load8 = function(offset) {

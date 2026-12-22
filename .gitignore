@@ -16,3 +16,7 @@ tmp/
 # Project specific
 .vscode/
 .idea/
+
+# Knowledge graph (local tool)
+graphify-out/
+.graphifyignore

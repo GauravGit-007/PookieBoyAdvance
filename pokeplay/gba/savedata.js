@@ -1,3 +1,18 @@
+// Cartridge save chips. As well as the saved bytes, a save state needs the state
+// of the chip itself: a game can be snapshotted halfway through a flash command.
+SavedataState = {
+	freeze: function() {
+		var frost = Snapshot.pick(this, this.STATE_FIELDS);
+		frost.data = this.buffer.slice(0);
+		return frost;
+	},
+
+	defrost: function(frost) {
+		this.replaceData(frost.data.slice(0));
+		Snapshot.restore(this, frost, this.STATE_FIELDS);
+	}
+};
+
 function SRAMSavedata(size) {
 	MemoryView.call(this, new ArrayBuffer(size), 0);
 
@@ -5,6 +20,10 @@ function SRAMSavedata(size) {
 };
 
 SRAMSavedata.prototype = Object.create(MemoryView.prototype);
+
+SRAMSavedata.prototype.STATE_FIELDS = ['writePending'];
+SRAMSavedata.prototype.freeze = SavedataState.freeze;
+SRAMSavedata.prototype.defrost = SavedataState.defrost;
 
 SRAMSavedata.prototype.store8 = function(offset, value) {
 	this.view.setInt8(offset, value);
@@ -55,6 +74,21 @@ function FlashSavedata(size) {
 };
 
 FlashSavedata.prototype = Object.create(MemoryView.prototype);
+
+FlashSavedata.prototype.STATE_FIELDS = [
+	'idMode', 'first', 'second', 'command', 'pendingCommand', 'writePending'
+];
+
+FlashSavedata.prototype.freeze = function() {
+	var frost = SavedataState.freeze.call(this);
+	frost.bank = this.bank === this.bank1 ? 1 : 0;
+	return frost;
+};
+
+FlashSavedata.prototype.defrost = function(frost) {
+	SavedataState.defrost.call(this, frost);
+	this.bank = frost.bank ? this.bank1 : this.bank0;
+};
 
 FlashSavedata.prototype.load8 = function(offset) {
 	if (this.idMode && offset < 2) {
@@ -165,7 +199,7 @@ FlashSavedata.prototype.store32 = function(offset, value) {
 };
 
 FlashSavedata.prototype.replaceData = function(memory) {
-	var bank = this.view === this.bank1;
+	var bank = this.bank === this.bank1;
 	MemoryView.prototype.replaceData.call(this, memory, 0);
 
 	this.bank0 = new DataView(this.buffer, 0, 0x00010000);
@@ -201,6 +235,13 @@ function EEPROMSavedata(size, mmu) {
 };
 
 EEPROMSavedata.prototype = Object.create(MemoryView.prototype);
+
+EEPROMSavedata.prototype.STATE_FIELDS = [
+	'writeAddress', 'readBitsRemaining', 'readAddress', 'command',
+	'commandBitsRemaining', 'realSize', 'addressBits', 'writePending'
+];
+EEPROMSavedata.prototype.freeze = SavedataState.freeze;
+EEPROMSavedata.prototype.defrost = SavedataState.defrost;
 
 EEPROMSavedata.prototype.load8 = function(offset) {
 	throw new Error("Unsupported 8-bit access!");

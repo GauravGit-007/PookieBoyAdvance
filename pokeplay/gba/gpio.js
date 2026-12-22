@@ -8,6 +8,25 @@ function GameBoyAdvanceGPIO(core, rom) {
 	this.device = new GameBoyAdvanceRTC(this); // TODO: Support more devices
 };
 
+GameBoyAdvanceGPIO.prototype.freeze = function() {
+	return {
+		'port': Snapshot.pick(this, ['readWrite', 'direction']),
+		// The port is mapped over these ROM bytes
+		'pins': [0xC4, 0xC6, 0xC8].map(function(offset) {
+			return this.rom.view.getUint16(offset, true);
+		}, this),
+		'device': this.device.freeze()
+	};
+};
+
+GameBoyAdvanceGPIO.prototype.defrost = function(frost) {
+	Snapshot.restore(this, frost.port, ['readWrite', 'direction']);
+	frost.pins.forEach(function(value, i) {
+		this.rom.view.setUint16(0xC4 + i * 2, value, true);
+	}, this);
+	this.device.defrost(frost.device);
+};
+
 GameBoyAdvanceGPIO.prototype.store16 = function(offset, value) {
 	switch (offset) {
 	case 0xC4:
@@ -84,6 +103,19 @@ function GameBoyAdvanceRTC(gpio) {
 		0, // Minute
 		0 // Second
 	];
+};
+
+GameBoyAdvanceRTC.prototype.STATE_FIELDS = [
+	'pins', 'direction', 'bytesRemaining', 'transferStep', 'reading',
+	'bitsRead', 'bits', 'command', 'control', 'time'
+];
+
+GameBoyAdvanceRTC.prototype.freeze = function() {
+	return Snapshot.pick(this, this.STATE_FIELDS);
+};
+
+GameBoyAdvanceRTC.prototype.defrost = function(frost) {
+	Snapshot.restore(this, frost, this.STATE_FIELDS);
 };
 
 GameBoyAdvanceRTC.prototype.setPins = function(nybble) {

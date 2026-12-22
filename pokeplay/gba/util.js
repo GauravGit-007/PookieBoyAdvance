@@ -18,6 +18,50 @@ function hex(number, leading, usePrefix) {
 	return (usePrefix ? '0x' : '') + new Array(leading + 1).join('0') + string;
 }
 
+/**
+ * Helpers for save states. A snapshot is a tree of plain objects, arrays and
+ * typed arrays, which IndexedDB stores as is. Unlike Serializer below, this
+ * keeps fractions, negative numbers, Infinity, values over 32 bits and arrays.
+ */
+Snapshot = {
+	// Deep copy, so that a snapshot never shares memory with the running machine
+	clone: function(value) {
+		if (value === null || typeof(value) !== 'object') {
+			return value;
+		}
+		if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+			return value.slice(0);
+		}
+		if (Array.isArray(value)) {
+			return Array.from(value, Snapshot.clone);
+		}
+		var copy = {};
+		Object.keys(value).forEach(function(key) {
+			copy[key] = Snapshot.clone(value[key]);
+		});
+		return copy;
+	},
+
+	// Copy the named fields out of a component
+	pick: function(object, fields) {
+		var frost = {};
+		fields.forEach(function(field) {
+			frost[field] = Snapshot.clone(object[field]);
+		});
+		return frost;
+	},
+
+	// Copy the named fields back into a component
+	restore: function(object, frost, fields) {
+		fields.forEach(function(field) {
+			if (!(field in frost)) {
+				throw new Error('Save state is missing "' + field + '"');
+			}
+			object[field] = Snapshot.clone(frost[field]);
+		});
+	}
+};
+
 Serializer = {
 	TAG_INT: 1,
 	TAG_STRING: 2,

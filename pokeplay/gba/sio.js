@@ -27,6 +27,16 @@ GameBoyAdvanceSIO.prototype.clear = function() {
 	this.linkLayer = null;
 };
 
+GameBoyAdvanceSIO.prototype.STATE_FIELDS = ['mode', 'sd', 'irq', 'multiplayer'];
+
+GameBoyAdvanceSIO.prototype.freeze = function() {
+	return Snapshot.pick(this, this.STATE_FIELDS);
+};
+
+GameBoyAdvanceSIO.prototype.defrost = function(frost) {
+	Snapshot.restore(this, frost, this.STATE_FIELDS);
+};
+
 GameBoyAdvanceSIO.prototype.setMode = function(mode) {
 	if (mode & 0x8) {
 		mode &= 0xC;

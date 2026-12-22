@@ -164,8 +164,7 @@ GameBoyAdvanceKeypad.prototype.pollGamepads = function() {
 };
 
 GameBoyAdvanceKeypad.prototype.registerHandlers = function() {
-	window.addEventListener("keydown", this.keyboardHandler.bind(this), true);
-	window.addEventListener("keyup", this.keyboardHandler.bind(this), true);
+	// The keyboard is handled by app.js, which knows the player's key bindings
 
 	window.addEventListener("gamepadconnected", this.gamepadConnectHandler.bind(this), true);
 	window.addEventListener("mozgamepadconnected", this.gamepadConnectHandler.bind(this), true);

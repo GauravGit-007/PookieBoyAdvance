@@ -62,6 +62,7 @@ function GameBoyAdvance() {
 	this.reportFPS = null;
 	this.throttle = 16; // This is rough, but the 2/3ms difference gives us a good overhead
 	this.multiplier = 1; // Default speed multiplier
+	this.crashCallback = null; // Called with the error if the game brings down the core
 
 	var self = this;
 	window.queueFrame = function (f) {
@@ -176,17 +177,38 @@ GameBoyAdvance.prototype.advanceFrame = function() {
 	}
 };
 
+// Milliseconds per frame: 280896 cycles at 16.78 MHz
+GameBoyAdvance.prototype.FRAME_TIME = 1000 * 280896 / 0x1000000;
+
 GameBoyAdvance.prototype.runStable = function() {
 	if (this.queue) return;
 	var self = this;
 	this.paused = false;
 	this.audio.pause(false);
 
-	var runFunc = function() {
+	var lastTick = 0;
+	var due = 0; // How many GBA frames of time have passed that weren't run yet
+
+	var runFunc = function(now) {
 		if (self.paused) {
 			self.queue = null;
 			return;
 		}
+
+		// Screens refresh 60 to 165 times a second, but a GBA always does about 60.
+		// Never run more than one frame per tick, so a slow device doesn't fall behind further.
+		var passed = (now - lastTick) / self.FRAME_TIME;
+		lastTick = now;
+		if (Math.abs(passed - 1) < 0.1) {
+			due = 1; // A 60 Hz screen, close enough to go one to one without any hiccups
+		} else {
+			due = Math.min(due + passed, 1.99);
+		}
+		if (due < 1) {
+			self.queue = requestAnimationFrame(runFunc);
+			return;
+		}
+		due -= 1;
 		
 		// Run a single frame per tick (maximizes browser responsiveness for audio)
 		if (self.multiplier != self.targetMultiplier) {
@@ -199,8 +221,17 @@ GameBoyAdvance.prototype.runStable = function() {
 			if (self.audio) self.audio.speed = self.multiplier;
 		}
 
-		for (var i = 0; i < self.multiplier; ++i) {
-			self.advanceFrame();
+		try {
+			for (var i = 0; i < self.multiplier; ++i) {
+				self.advanceFrame();
+			}
+		} catch (e) {
+			self.pause();
+			if (!self.crashCallback) {
+				throw e;
+			}
+			self.crashCallback(e);
+			return;
 		}
 		
 		// Priority given to audio and input handling by returning to event loop immediately
@@ -313,24 +344,53 @@ GameBoyAdvance.prototype.retrieveSavedata = function() {
 	return false;
 };
 
+// Bump this when the contents of a save state change in an incompatible way
+GameBoyAdvance.prototype.STATE_VERSION = 1;
+
+GameBoyAdvance.prototype.STATE_COMPONENTS = ['cpu', 'mmu', 'irq', 'io', 'audio', 'video', 'sio'];
+
+/**
+ * Take a snapshot of the whole machine. Call it between frames, which is always
+ * the case for event handlers. The result can go straight into IndexedDB.
+ */
 GameBoyAdvance.prototype.freeze = function() {
-	return {
-		'cpu': this.cpu.freeze(),
-		'mmu': this.mmu.freeze(),
-		'irq': this.irq.freeze(),
-		'io': this.io.freeze(),
-		'audio': this.audio.freeze(),
-		'video': this.video.freeze()
-	}
+	var frost = { 'version': this.STATE_VERSION };
+	this.STATE_COMPONENTS.forEach(function(name) {
+		frost[name] = this[name].freeze();
+	}, this);
+	return frost;
 };
 
+/**
+ * Return to a snapshot. If it turns out to be unusable the machine is put back
+ * the way it was, so a bad save state can't take down the running game.
+ */
 GameBoyAdvance.prototype.defrost = function(frost) {
-	this.cpu.defrost(frost.cpu);
-	this.mmu.defrost(frost.mmu);
-	this.audio.defrost(frost.audio);
-	this.video.defrost(frost.video);
-	this.irq.defrost(frost.irq);
-	this.io.defrost(frost.io);
+	if (!frost || frost.version !== this.STATE_VERSION) {
+		throw new Error('This save state is from an incompatible version');
+	}
+
+	// Don't lose an in-game save that is still waiting to be written out
+	if (this.seenSave || this.mmu.saveNeedsFlush()) {
+		this.mmu.flushSave();
+		this.storeSavedata();
+	}
+
+	var backup = this.freeze();
+	try {
+		this.applyState(frost);
+	} catch (e) {
+		this.applyState(backup);
+		throw e;
+	}
+	this.seenFrame = false;
+	this.seenSave = false;
+};
+
+GameBoyAdvance.prototype.applyState = function(frost) {
+	this.STATE_COMPONENTS.forEach(function(name) {
+		this[name].defrost(frost[name]);
+	}, this);
 };
 
 GameBoyAdvance.prototype.log = function(level, message) {};

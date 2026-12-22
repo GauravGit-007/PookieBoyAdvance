@@ -44,42 +44,23 @@ GameBoyAdvanceVideo.prototype.clear = function() {
 	this.nextVcounterIRQ = 0;
 };
 
+GameBoyAdvanceVideo.prototype.STATE_FIELDS = [
+	'inHblank', 'inVblank', 'vcounter', 'vblankIRQ', 'hblankIRQ', 'vcounterIRQ',
+	'vcountSetting', 'vcount', 'lastHblank', 'nextHblank', 'nextEvent',
+	'nextHblankIRQ', 'nextVblankIRQ', 'nextVcounterIRQ'
+];
+
 GameBoyAdvanceVideo.prototype.freeze = function() {
-	return {
-		'inHblank': this.inHblank,
-		'inVblank': this.inVblank,
-		'vcounter': this.vcounter,
-		'vblankIRQ': this.vblankIRQ,
-		'hblankIRQ': this.hblankIRQ,
-		'vcounterIRQ': this.vcounterIRQ,
-		'vcountSetting': this.vcountSetting,
-		'vcount': this.vcount,
-		'lastHblank': this.lastHblank,
-		'nextHblank': this.nextHblank,
-		'nextEvent': this.nextEvent,
-		'nextHblankIRQ': this.nextHblankIRQ,
-		'nextVblankIRQ': this.nextVblankIRQ,
-		'nextVcounterIRQ': this.nextVcounterIRQ,
-		'renderPath': this.renderPath.freeze()
-	};
+	var frost = Snapshot.pick(this, this.STATE_FIELDS);
+	frost.renderPath = this.renderPath.freeze();
+	return frost;
 };
 
 GameBoyAdvanceVideo.prototype.defrost = function(frost) {
-	this.inHblank = frost.inHblank;
-	this.inVblank = frost.inVblank;
-	this.vcounter = frost.vcounter;
-	this.vblankIRQ = frost.vblankIRQ;
-	this.hblankIRQ = frost.hblankIRQ;
-	this.vcounterIRQ = frost.vcounterIRQ;
-	this.vcountSetting = frost.vcountSetting;
-	this.vcount = frost.vcount;
-	this.lastHblank = frost.lastHblank;
-	this.nextHblank = frost.nextHblank;
-	this.nextEvent = frost.nextEvent;
-	this.nextHblankIRQ = frost.nextHblankIRQ;
-	this.nextVblankIRQ = frost.nextVblankIRQ;
-	this.nextVcounterIRQ = frost.nextVcounterIRQ;
+	Snapshot.restore(this, frost, this.STATE_FIELDS);
 	this.renderPath.defrost(frost.renderPath);
+	// Show the saved picture right away, even if emulation is paused
+	this.finishDraw(this.renderPath.pixelData);
 };
 
 GameBoyAdvanceVideo.prototype.setBacking = function(backing) {

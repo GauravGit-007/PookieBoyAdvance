@@ -18,12 +18,12 @@ A visually stunning, portfolio-grade Game Boy Advance emulator designed for the 
 ### 🎮 Superior Emulation
 - **Pixel-Perfect Scaling**: Auto-adjusting canvas with hardware-accelerated GPU scaling.
 - **Zero-Latency Audio**: Optimized for mobile browsers with high-stability buffering.
-- **Save State Engine**: 3 dedicated safe-slots persisted instantly to `localStorage`.
+- **Save State Engine**: Quick save, quick load and 3 slots per game. Each one is a complete snapshot of the machine, kept in IndexedDB, so it survives closing the browser.
 - **Advanced Core**: Multi-speed support (1×, 2×, 4×) and high-accuracy cycle timing.
 
 ### 📱 Handheld Engine (Mobile/Tablet)
 - **Fluid Layout**: Seamless transition between Portrait and Landscape modes.
-- **Responsive Controls**: Tactile, oversized touch buttons designed for thumbs.
+- **Responsive Controls**: Touch buttons that scale with the device, with a layout editor to move and resize them.
 - **Auto-Fullscreen**: Native immersive mode triggered on game launch for a true handheld feel.
 - **Performance Mode**: Intelligently disables heavy CSS effects during gameplay to maximize FPS on mobile GPUs.
 
@@ -45,9 +45,8 @@ python -m http.server 8080
 ```
 
 ### 2. Loading Your Cartridge
-1. Navigate to the **Advance** tab or the **Library**.
-2. Drag and drop your `.gba` file or click the ROM upload zone.
-3. Click **▶ START GAME** and dive in!
+1. Pick a game on the **Games** page, or choose **Open a .gba file**. Dropping a file anywhere on the page works too.
+2. The first time, a short guide shows the controls for your phone, tablet or computer. Reopen it with **How to play**.
 
 ---
 
@@ -62,6 +61,11 @@ python -m http.server 8080
 | **START** | `Enter` |
 | **SELECT** | `Backspace` |
 | **FULLSCREEN** | `F` |
+| **QUICK SAVE / QUICK LOAD** | `F5` / `F8` |
+| **LOAD SLOT 1–3** | `F1` – `F3` |
+| **SAVE TO SLOT 1–3** | `Shift` + `F1` – `F3` |
+| **PAUSE** | `P` |
+| **RESTART** | `R` twice |
 
 > [!TIP]
 > **PRO TIP**: Master your control keys, hit **[F]** for Fullscreen, and dive into the uncompromised Arcade Experience!
@@ -72,7 +76,7 @@ python -m http.server 8080
 
 - **Core Logic**: Vanilla JavaScript (GBA.js Core)
 - **Styling**: Modern CSS3 (Grid, Flexbox, Variable Tokens)
-- **Storage**: Web Storage API (localStorage)
+- **Storage**: IndexedDB (save states), localStorage (in-game saves and settings)
 - **Audio**: Web Audio API (AudioContext)
 - **Graphics**: HTML5 Canvas (2D Context)
 

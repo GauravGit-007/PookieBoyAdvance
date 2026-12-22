@@ -83,39 +83,23 @@ GameBoyAdvanceInterruptHandler.prototype.clear = function() {
 	this.resetSP();
 };
 
+GameBoyAdvanceInterruptHandler.prototype.STATE_FIELDS = [
+	'enable', 'enabledIRQs', 'interruptFlags', 'timers', 'timersEnabled',
+	'nextEvent', 'springIRQ'
+];
+
 GameBoyAdvanceInterruptHandler.prototype.freeze = function() {
-	return {
-		'enable': this.enable,
-		'enabledIRQs': this.enabledIRQs,
-		'interruptFlags': this.interruptFlags,
-		'dma': this.dma,
-		'timers': this.timers,
-		'nextEvent': this.nextEvent,
-		'springIRQ': this.springIRQ
-	};
+	var frost = Snapshot.pick(this, this.STATE_FIELDS);
+	frost.dma = Snapshot.clone(this.dma);
+	return frost;
 };
 
 GameBoyAdvanceInterruptHandler.prototype.defrost = function(frost) {
-	this.enable = frost.enable;
-	this.enabledIRQs = frost.enabledIRQs;
-	this.interruptFlags = frost.interruptFlags;
-	this.dma = frost.dma;
-	this.timers = frost.timers;
-	this.timersEnabled = 0;
-	if (this.timers[0].enable) {
-		++this.timersEnabled;
+	Snapshot.restore(this, frost, this.STATE_FIELDS);
+	// EEPROM saves keep a reference to a channel, so update the channels in place
+	for (var i = 0; i < this.dma.length; ++i) {
+		Object.assign(this.dma[i], frost.dma[i]);
 	}
-	if (this.timers[1].enable) {
-		++this.timersEnabled;
-	}
-	if (this.timers[2].enable) {
-		++this.timersEnabled;
-	}
-	if (this.timers[3].enable) {
-		++this.timersEnabled;
-	}
-	this.nextEvent = frost.nextEvent;
-	this.springIRQ = frost.springIRQ;
 };
 
 GameBoyAdvanceInterruptHandler.prototype.updateTimers = function() {
