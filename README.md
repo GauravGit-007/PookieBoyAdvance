@@ -87,7 +87,7 @@ python -m http.server 8080
 PokePlay Arcade is an open-source educational project.
 
 - **Emulator Core**: Based on the MIT Licensed GBA.js by `endrift`.
-- **Legal Notice**: This project does **not** bundle any ROM files. Users must provide their own legally obtained ROMs.
+- **Legal Notice**: Games belong to their respective owners. This project is not affiliated with Nintendo.
 - **Usage**: No data is ever uploaded to a server; all processing happens locally on the user's machine.
 
 ---
