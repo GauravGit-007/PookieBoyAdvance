@@ -18,7 +18,7 @@ A visually stunning, portfolio-grade Game Boy Advance emulator designed for the 
 ### 🎮 Superior Emulation
 - **Pixel-Perfect Scaling**: Auto-adjusting canvas with hardware-accelerated GPU scaling.
 - **Zero-Latency Audio**: Optimized for mobile browsers with high-stability buffering.
-- **Save State Engine**: Quick save, quick load and 3 slots per game. Each one is a complete snapshot of the machine, kept in IndexedDB, so it survives closing the browser.
+- **Save State Engine**: 10 save states per game: the last 3 quick saves, which replace themselves, and 7 slots that only change when you say so. Each one is a complete snapshot of the machine, kept in IndexedDB, so it survives closing the browser.
 - **Advanced Core**: Multi-speed support (1×, 2×, 4×) and high-accuracy cycle timing.
 
 ### 📱 Handheld Engine (Mobile/Tablet)
@@ -62,8 +62,8 @@ python -m http.server 8080
 | **SELECT** | `Backspace` |
 | **FULLSCREEN** | `F` |
 | **QUICK SAVE / QUICK LOAD** | `F5` / `F8` |
-| **LOAD SLOT 1–3** | `F1` – `F3` |
-| **SAVE TO SLOT 1–3** | `Shift` + `F1` – `F3` |
+| **LOAD SLOT 1–7** | `1` – `7` |
+| **SAVE TO SLOT 1–7** | `Shift` + `1` – `7` |
 | **PAUSE** | `P` |
 | **RESTART** | `R` twice |
 
@@ -77,7 +77,7 @@ python -m http.server 8080
 - **Core Logic**: Vanilla JavaScript (GBA.js Core)
 - **Styling**: Modern CSS3 (Grid, Flexbox, Variable Tokens)
 - **Storage**: IndexedDB (save states), localStorage (in-game saves and settings)
-- **Audio**: Web Audio API (AudioContext)
+- **Audio**: Web Audio API (AudioWorklet)
 - **Graphics**: HTML5 Canvas (2D Context)
 
 ---

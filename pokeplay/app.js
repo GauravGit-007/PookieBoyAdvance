@@ -157,8 +157,7 @@ async function startGame(buffer, name) {
   romName = name;
   romId = SaveStates.romId(buffer);
   undoState = null;
-  gba.multiplier = gba.targetMultiplier = speed;
-  gba.audio.speed = speed;
+  gba.setSpeed(speed);
   gba.crashCallback = (e) => {
     console.error('[PokePlay] Game crashed:', e);
     hold('crash', true);
@@ -222,7 +221,7 @@ function setSpeed(value) {
   all('#speed-row .btn').forEach((btn) => btn.classList.toggle('on', Number(btn.dataset.speed) === value));
   $('ctrl-speed').textContent = value + '×';
   $('ctrl-speed').classList.toggle('on', value > 1);
-  if (gba) gba.targetMultiplier = value;
+  if (gba) gba.setSpeed(value);
 }
 
 function cycleSpeed() {
@@ -241,16 +240,16 @@ function toggleFullscreen() {
 
 // ─── Save states ───────────────────────────────────────────────────
 
-const SLOTS = [
-  { id: 'quick', name: 'Quick save' },
-  { id: '1', name: 'Slot 1' },
-  { id: '2', name: 'Slot 2' },
-  { id: '3', name: 'Slot 3' }
-];
-const slotName = (id) => SLOTS.find((slot) => slot.id === id).name;
+// The last three quick saves are kept, each new one takes the place of the oldest.
+// The numbered slots only ever change when the player says so.
+const QUICK_SLOTS = ['quick', 'quick2', 'quick3'];
+const SLOTS = ['1', '2', '3', '4', '5', '6', '7'];
+const slotName = (id) => (QUICK_SLOTS.includes(id) ? 'Quick save' : 'Slot ' + id);
+const newestFirst = (used) => QUICK_SLOTS.filter((id) => used[id]).sort((a, b) => used[b].time - used[a].time);
 
 let undoState = null;     // Where the game was before the last load
 let slotRender = 0;
+let lastSave = Promise.resolve();
 
 async function saveState(slot) {
   if (!gba) return;
@@ -258,8 +257,15 @@ async function saveState(slot) {
   try {
     // The snapshot is taken right here, the game can go on while it is being written
     const state = gba.freeze();
-    const thumb = $('gba-canvas').toDataURL('image/jpeg', 0.8);
-    await SaveStates.save({ rom: romId, slot: slot, time: Date.now(), thumb: thumb }, state);
+    const info = { rom: romId, slot: slot, time: Date.now(), thumb: $('gba-canvas').toDataURL('image/jpeg', 0.8) };
+    // One after the other, so that two quick saves in a row don't pick the same place
+    await (lastSave = lastSave.catch(() => {}).then(async () => {
+      if (slot === 'quick') {
+        const used = await SaveStates.list(info.rom);
+        info.slot = QUICK_SLOTS.find((id) => !used[id]) || newestFirst(used).pop();
+      }
+      await SaveStates.save(info, state);
+    }));
     showToast(slot === 'quick' ? 'Quick saved' : 'Saved to ' + slotName(slot), 'success');
     // Ask the browser not to clear our storage when the device runs low on space
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -270,11 +276,52 @@ async function saveState(slot) {
   renderSaveSlots();
 }
 
-async function loadState(slot) {
+/** Copies a quick save to the first empty slot, where it stays. */
+async function keepState(quickSlot) {
+  const rom = romId;
+  try {
+    const used = await SaveStates.list(rom);
+    const slot = SLOTS.find((id) => !used[id]);
+    if (!slot) {
+      showToast('All 7 slots are in use. Delete one first.', 'info');
+      return;
+    }
+    await SaveStates.save({ ...used[quickSlot], slot: slot }, await SaveStates.load(rom, quickSlot));
+    showToast('Kept in ' + slotName(slot), 'success');
+  } catch (e) {
+    console.error('[PokePlay] Keep failed:', e);
+    showToast(e && e.name === 'QuotaExceededError' ? 'Not kept: device storage is full' : 'Could not keep that save', 'error');
+  }
+  renderSaveSlots();
+}
+
+// Slot keys are easy to hit by accident, so replacing a save takes two presses
+let replaceArmed = { slot: null, time: 0 };
+
+async function saveToSlotByKey(slot) {
+  const armed = replaceArmed.slot === slot && Date.now() - replaceArmed.time < 3000;
+  replaceArmed = { slot: null, time: 0 };
+  if (!armed) {
+    const used = await SaveStates.list(romId).catch(() => ({}));
+    if (used[slot]) {
+      replaceArmed = { slot: slot, time: Date.now() };
+      showToast(slotName(slot) + ' is in use. Press again to replace it.', 'info', { duration: 3000 });
+      return;
+    }
+  }
+  saveState(slot);
+}
+
+/** 'quick' loads the latest quick save. */
+async function loadState(slot, quickSlot) {
   const machine = gba;
   if (!machine) return;
   try {
-    const state = await SaveStates.load(romId, slot);
+    if (slot === 'quick') {
+      await lastSave.catch(() => {});
+      quickSlot = quickSlot || newestFirst(await SaveStates.list(romId))[0];
+    }
+    const state = await SaveStates.load(romId, quickSlot || slot);
     if (machine !== gba) return;   // Another game was started in the meantime
     if (!state) {
       showToast(slot === 'quick' ? 'No quick save yet' : slotName(slot) + ' is empty', 'info');
@@ -325,9 +372,8 @@ async function renderSaveSlots() {
   }
   if (render !== slotRender) return;   // A newer call is already on its way
 
-  $('save-slots').innerHTML = SLOTS.map(({ id, name }) => {
+  const row = (id, name, buttons) => {
     const info = used[id];
-    const save = info && id !== 'quick' ? `confirmTap(this, 'Replace?', () => saveState('${id}'))` : `saveState('${id}')`;
     const time = info && new Date(info.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
     return `
       <div class="slot" data-slot="${id}">
@@ -337,11 +383,24 @@ async function renderSaveSlots() {
           <div class="slot-time">${time || 'Empty'}</div>
         </div>
         <div class="slot-actions">
-          <button class="btn" onclick="${save}" ${gba ? '' : 'disabled'}>Save</button>
-          <button class="btn" onclick="loadState('${id}')" ${info ? '' : 'disabled'}>Load</button>
+          ${buttons}
           <button class="btn" aria-label="Delete ${name}" onclick="confirmTap(this, '?', () => deleteState('${id}'))" ${info ? '' : 'disabled'}>✕</button>
         </div>
       </div>`;
+  };
+
+  // Latest first, then the ones that are still empty
+  const quick = newestFirst(used);
+  quick.push(...QUICK_SLOTS.filter((id) => !used[id]));
+  $('quick-slots').innerHTML = quick.map((id, i) => row(id, ['Latest quick save', '2nd latest', '3rd latest'][i], `
+    <button class="btn" onclick="loadState('quick', '${id}')" ${used[id] ? '' : 'disabled'}>Load</button>
+    <button class="btn" onclick="keepState('${id}')" ${used[id] ? '' : 'disabled'}>Keep</button>`)).join('');
+
+  $('save-slots').innerHTML = SLOTS.map((id) => {
+    const save = used[id] ? `confirmTap(this, 'Replace?', () => saveState('${id}'))` : `saveState('${id}')`;
+    return row(id, slotName(id), `
+      <button class="btn" onclick="${save}" ${gba ? '' : 'disabled'}>Save</button>
+      <button class="btn" onclick="loadState('${id}')" ${used[id] ? '' : 'disabled'}>Load</button>`);
   }).join('');
 }
 
@@ -462,7 +521,7 @@ function renderKeyHints() {
   $('keyboard').innerHTML = KEYBOARD.map((row) => '<div>' + row.map((key) => {
     const button = key in keyMap && BUTTONS[keyMap[key]];
     const action = key in actionKeys && SHORT_ACTIONS[actionKeys[key]];
-    const slot = !action && /^f[123]$/.test(key) && 'Slot ' + key[1];
+    const slot = !button && !action && SLOTS.includes(key) && 'Slot ' + key;
     const does = button || action || slot;
     const wide = ['backspace', 'enter'].includes(key) ? ' wide' : '';
     return `<span class="${button ? 'button' : does ? 'action' : ''}${wide}">${label(key)}${does ? `<b>${does}</b>` : ''}</span>`;
@@ -528,10 +587,11 @@ function initKeyboard() {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (!gba || holds.has('away') || holds.has('guide') || editing) return;
 
-    const slot = /^f([123])$/.exec(key);
-    if (slot && !(key in actionKeys)) {
+    // By position, because Shift turns the number into another character
+    const slot = (/^Digit([1-7])$/.exec(e.code) || [])[1];
+    if (slot && !(key in actionKeys) && !(slot in actionKeys) && !(key in keyMap) && !(slot in keyMap)) {
       e.preventDefault();
-      if (!e.repeat) (e.shiftKey ? saveState : loadState)(slot[1]);
+      if (!e.repeat) (e.shiftKey ? saveToSlotByKey : loadState)(slot);
     } else if (key in actionKeys) {
       e.preventDefault();
       if (!e.repeat) runAction(actionKeys[key]);
@@ -827,7 +887,7 @@ document.addEventListener('click', (e) => {
   if (btn && e.detail > 0) btn.blur();
 });
 // Browsers only allow sound after the player has touched the page
-document.addEventListener('pointerdown', () => {
+['pointerdown', 'click', 'keydown'].forEach((type) => document.addEventListener(type, () => {
   const context = gba && gba.audio.context;
-  if (context && context.state === 'suspended') context.resume();
-});
+  if (context && context.state !== 'running' && context.state !== 'closed') context.resume();
+}));

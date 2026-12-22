@@ -164,6 +164,7 @@ GameBoyAdvance.prototype.pause = function() {
 
 GameBoyAdvance.prototype.advanceFrame = function() {
 	this.step();
+	this.audio.endFrame();
 	if (this.seenSave) {
 		if (!this.mmu.saveNeedsFlush()) {
 			this.storeSavedata();
@@ -180,6 +181,14 @@ GameBoyAdvance.prototype.advanceFrame = function() {
 // Milliseconds per frame: 280896 cycles at 16.78 MHz
 GameBoyAdvance.prototype.FRAME_TIME = 1000 * 280896 / 0x1000000;
 
+// Milliseconds to spend on running frames before showing one
+GameBoyAdvance.prototype.MAX_BATCH_TIME = 25;
+
+GameBoyAdvance.prototype.setSpeed = function(multiplier) {
+	this.multiplier = multiplier;
+	this.audio.setSpeed(multiplier);
+};
+
 GameBoyAdvance.prototype.runStable = function() {
 	if (this.queue) return;
 	var self = this;
@@ -187,7 +196,8 @@ GameBoyAdvance.prototype.runStable = function() {
 	this.audio.pause(false);
 
 	var lastTick = 0;
-	var due = 0; // How many GBA frames of time have passed that weren't run yet
+	var due = 0;  // How many GBA frames of time have passed that weren't run yet
+	var cost = 0; // Milliseconds it usually takes to run one, at the current speed
 
 	var runFunc = function(now) {
 		if (self.paused) {
@@ -195,46 +205,43 @@ GameBoyAdvance.prototype.runStable = function() {
 			return;
 		}
 
-		// Screens refresh 60 to 165 times a second, but a GBA always does about 60.
-		// Never run more than one frame per tick, so a slow device doesn't fall behind further.
-		var passed = (now - lastTick) / self.FRAME_TIME;
+		// Screens refresh 30 to 165 times a second, but a GBA always does about 60
+		var passed = lastTick ? (now - lastTick) / self.FRAME_TIME : 1;
 		lastTick = now;
 		if (Math.abs(passed - 1) < 0.1) {
-			due = 1; // A 60 Hz screen, close enough to go one to one without any hiccups
-		} else {
-			due = Math.min(due + passed, 1.99);
+			passed = 1; // A 60 Hz screen, close enough to go one to one without any hiccups
 		}
-		if (due < 1) {
-			self.queue = requestAnimationFrame(runFunc);
-			return;
-		}
-		due -= 1;
-		
-		// Run a single frame per tick (maximizes browser responsiveness for audio)
-		if (self.multiplier != self.targetMultiplier) {
-			var diff = self.targetMultiplier - self.multiplier;
-			if (Math.abs(diff) < 0.01) {
-				self.multiplier = self.targetMultiplier;
-			} else {
-				self.multiplier += diff * 0.05;
+		// Make up for a delay, so that the sound doesn't run out. Devices that need all
+		// their time for a single frame can't, trying would only make them stutter.
+		due = Math.min(due + passed, cost < self.FRAME_TIME * 0.8 ? 3.99 : 1.99);
+		var frames = Math.min(Math.floor(due + 1e-6), cost < self.FRAME_TIME * 0.8 ? 2 : 1);
+		due -= frames;
+
+		if (frames) {
+			var start = performance.now();
+			try {
+				// Only the last one is drawn. Fast forward goes as fast as the device can,
+				// but the picture has to keep moving.
+				var total = frames * self.multiplier;
+				for (var i = 1; i <= total; ++i) {
+					if (performance.now() - start > self.MAX_BATCH_TIME) {
+						total = i;
+					}
+					self.video.skipDrawing = i < total;
+					self.advanceFrame();
+				}
+			} catch (e) {
+				self.video.skipDrawing = false;
+				self.pause();
+				if (!self.crashCallback) {
+					throw e;
+				}
+				self.crashCallback(e);
+				return;
 			}
-			if (self.audio) self.audio.speed = self.multiplier;
+			cost += ((performance.now() - start) / frames - cost) * 0.1;
 		}
 
-		try {
-			for (var i = 0; i < self.multiplier; ++i) {
-				self.advanceFrame();
-			}
-		} catch (e) {
-			self.pause();
-			if (!self.crashCallback) {
-				throw e;
-			}
-			self.crashCallback(e);
-			return;
-		}
-		
-		// Priority given to audio and input handling by returning to event loop immediately
 		self.queue = requestAnimationFrame(runFunc);
 	};
 

@@ -89,6 +89,7 @@ h2 { font-size: 16px; font-weight: 600; }
 .slot { display: grid; grid-template-columns: 78px 1fr; gap: 6px 12px; align-items: center; }
 .slot + .slot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .slot-thumb { width: 78px; height: 52px; border-radius: 6px; background: var(--bg); object-fit: cover; display: block; }
+.slot-note { margin: 0 0 14px; color: var(--text-dim); font-size: 14px; }
 .slot-name { font-weight: bold; }
 .slot-time { color: var(--text-dim); font-size: 14px; }
 .slot-actions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 44px; gap: 6px; }

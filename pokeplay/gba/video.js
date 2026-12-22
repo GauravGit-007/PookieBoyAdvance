@@ -17,6 +17,7 @@ function GameBoyAdvanceVideo() {
 
 	this.drawCallback = function() {};
 	this.vblankCallback = function() {};
+	this.skipDrawing = false; // Set while running frames that nobody will get to see
 };
 
 GameBoyAdvanceVideo.prototype.clear = function() {
@@ -115,7 +116,7 @@ GameBoyAdvanceVideo.prototype.updateTimers = function(cpu) {
 				this.nextVcounterIRQ += this.TOTAL_LENGTH;
 			}
 
-			if (this.vcount < this.VERTICAL_PIXELS) {
+			if (this.vcount < this.VERTICAL_PIXELS && !this.skipDrawing) {
 				this.renderPath.drawScanline(this.vcount);
 			}
 		} else {
@@ -156,6 +157,9 @@ GameBoyAdvanceVideo.prototype.readDisplayStat = function() {
 };
 
 GameBoyAdvanceVideo.prototype.finishDraw = function(pixelData) {
+	if (this.skipDrawing) {
+		return;
+	}
 	this.context.putImageData(pixelData, 0, 0);
 	this.drawCallback();
 };

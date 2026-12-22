@@ -1,42 +1,85 @@
 function GameBoyAdvanceAudio() {
-	window.AudioContext = window.AudioContext || window.webkitAudioContext;
-	if (window.AudioContext) {
-		var self = this;
-		// High stability latency hint for mobile
-		this.context = new AudioContext({ 
-			latencyHint: 'balanced' 
-		});
-		
-		// Use larger buffer for stability (4096 is safe default)
-		this.bufferSize = 4096; 
-		this.maxSamples = this.bufferSize << 2;
-		this.buffers = [new Float32Array(this.maxSamples), new Float32Array(this.maxSamples)];
-		this.sampleMask = this.maxSamples - 1;
+	this.sampleRate = 32768;
 
-		if (this.context.createScriptProcessor) {
-			this.jsAudio = this.context.createScriptProcessor(this.bufferSize);
-		} else if (this.context.createJavaScriptNode) {
-			this.jsAudio = this.context.createJavaScriptNode(this.bufferSize);
-		}
+	// Sound made since the last frame, on its way to the speakers
+	this.chunkSize = 2048;
+	this.chunks = [new Float32Array(this.chunkSize), new Float32Array(this.chunkSize)];
+	this.chunkLength = 0;
 
-		this.jsAudio.onaudioprocess = function(e) { 
-			// Ensure context is running (fixes many mobile "silent" or "stutter" issues)
-			if (self.context.state === 'suspended') {
-				self.context.resume();
-			}
-			self.audioProcess(e); 
-		};
-	} else {
-		this.context = null;
-	}
-
-	this.masterEnable = true;
 	this.masterVolume = 1.0;
 
 	this.SOUND_MAX = 0x400;
 	this.FIFO_MAX = 0x200;
 	this.PSG_MAX = 0x080;
-	this.speed = 1.0;
+
+	this.context = null;
+	this.output = null;     // Function that hands a message to the audio stream
+	this.speed = 1;
+	this.paused = true;
+	this.connectOutput();
+};
+
+// Where audio-stream.js is, next to this file
+GameBoyAdvanceAudio.prototype.STREAM_URL = document.currentScript.src.replace(/audio\.js/, 'audio-stream.js');
+
+GameBoyAdvanceAudio.prototype.connectOutput = function() {
+	var AudioContext = window.AudioContext || window.webkitAudioContext;
+	if (!AudioContext) {
+		return;
+	}
+	var self = this;
+	var context = this.context = new AudioContext({ latencyHint: 'balanced' });
+
+	// Takes the edge off the hiss that comes with the low sample rates games use
+	var filter = context.createBiquadFilter();
+	filter.type = 'lowpass';
+	filter.frequency.value = 10000;
+	filter.Q.value = -3; // As flat as possible
+	filter.connect(context.destination);
+
+	function ready(output) {
+		self.output = output;
+		output({ type: 'speed', speed: self.speed });
+		output({ type: 'pause', paused: self.paused });
+	}
+
+	function useScriptProcessor() {
+		var stream = new AudioStream(self.sampleRate, context.sampleRate);
+		self.node = context.createScriptProcessor(1024, 0, 2);
+		self.node.onaudioprocess = function(e) {
+			stream.pull(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1));
+		};
+		self.node.connect(filter);
+		ready(function(message) { stream.message(message); });
+	}
+
+	if (!context.audioWorklet) {
+		useScriptProcessor(); // Old browsers, and pages that aren't served over https
+		return;
+	}
+	context.audioWorklet.addModule(this.STREAM_URL).then(function() {
+		self.node = new AudioWorkletNode(context, 'gba-audio', {
+			numberOfInputs: 0,
+			outputChannelCount: [2],
+			processorOptions: { inputRate: self.sampleRate }
+		});
+		self.node.connect(filter);
+		ready(function(message) {
+			self.node.port.postMessage(message, message.left ? [message.left.buffer, message.right.buffer] : []);
+		});
+	}).catch(function(e) {
+		if (context.state != 'closed') {
+			console.error('[PokePlay] Audio thread unavailable:', e);
+			useScriptProcessor();
+		}
+	});
+};
+
+GameBoyAdvanceAudio.prototype.setSpeed = function(speed) {
+	this.speed = speed;
+	if (this.output) {
+		this.output({ type: 'speed', speed: speed });
+	}
 };
 
 GameBoyAdvanceAudio.prototype.clear = function() {
@@ -46,13 +89,6 @@ GameBoyAdvanceAudio.prototype.clear = function() {
 	this.fifoBSample = 0;
 
 	this.enabled = false;
-	if (this.context) {
-		try {
-			this.jsAudio.disconnect(this.context.destination);
-		} catch (e) {
-		}
-	}
-
 	this.enableChannel3 = false;
 	this.enableChannel4 = false;
 	this.enableChannelA = false;
@@ -65,8 +101,8 @@ GameBoyAdvanceAudio.prototype.clear = function() {
 	this.playingChannel3 = false;
 	this.playingChannel4 = false;
 
-	this.volumeLeft = 0;
-	this.volumeRight = 0;
+	this.masterVolumeLeft = 7;
+	this.masterVolumeRight = 7;
 	this.ratioChannelA = 1;
 	this.ratioChannelB = 1;
 	this.enabledLeft = 0;
@@ -138,25 +174,18 @@ GameBoyAdvanceAudio.prototype.clear = function() {
 	this.nextEvent = 0;
 
 	this.nextSample = 0;
-	this.outputPointer = 0;
-	this.samplePointer = 0;
-
-	this.backup = 0;
-	this.totalSamples = 0;
-
-	this.sampleRate = 32768;
 	this.sampleInterval = this.cpuFrequency / this.sampleRate;
-	this.resampleRatio = 1;
-	if (this.context) {
-		this.resampleRatio = this.sampleRate / this.context.sampleRate;
-	}
+	this.mixedUntil = 0;
+	this.mixedLeft = 0;
+	this.mixedRight = 0;
+	this.chunkLength = 0;
 
 	this.writeSquareChannelFC(0, 0);
 	this.writeSquareChannelFC(1, 0);
 	this.writeChannel4FC(0);
 };
 
-// Everything the sound hardware remembers. The output buffers, sample rate,
+// Everything the sound hardware remembers. The sound on its way to the speakers,
 // volume and speed belong to the browser session, so they are left out.
 GameBoyAdvanceAudio.prototype.STATE_FIELDS = [
 	'enabled', 'fifoA', 'fifoB', 'fifoASample', 'fifoBSample',
@@ -181,128 +210,110 @@ GameBoyAdvanceAudio.prototype.defrost = function(frost) {
 	Snapshot.restore(this, frost, this.STATE_FIELDS);
 
 	// Skip whatever was still queued up from before the load
-	this.outputPointer = this.samplePointer;
-
-	// Sound may have been off before the load and on after it, or the reverse
-	this.pause(true);
-	if (!this.core.paused) {
-		this.pause(false);
+	this.mixedUntil = this.cpu.cycles;
+	this.mixedLeft = 0;
+	this.mixedRight = 0;
+	this.chunkLength = 0;
+	if (!(this.nextSample > this.cpu.cycles - this.sampleInterval)) {
+		this.nextSample = this.cpu.cycles;
+	}
+	if (this.output) {
+		this.output({ type: 'flush' });
 	}
 };
 
 GameBoyAdvanceAudio.prototype.pause = function(paused) {
-	if (this.context) {
-		if (paused) {
-			try {
-				this.jsAudio.disconnect(this.context.destination);
-			} catch (e) {
-				// Sigh
-			}
-		} else if (this.enabled) {
-			this.jsAudio.connect(this.context.destination);
-		}
+	this.paused = paused;
+	if (this.output) {
+		this.output({ type: 'pause', paused: paused });
 	}
 };
 
 GameBoyAdvanceAudio.prototype.updateTimers = function() {
 	var cycles = this.cpu.cycles;
-	if (!this.enabled || (cycles < this.nextEvent && cycles < this.nextSample)) {
+	if (!this.enabled || cycles < this.nextEvent) {
 		return;
 	}
 
-	if (cycles >= this.nextEvent) {
-		var channel = this.squareChannels[0];
-		this.nextEvent = Infinity;
-		if (channel.playing) {
-			this.updateSquareChannel(channel, cycles);
-		}
+	// Everything up to here sounds the way it was before this event
+	this.mix(Math.min(this.nextEvent, cycles));
 
-		channel = this.squareChannels[1];
-		if (channel.playing) {
-			this.updateSquareChannel(channel, cycles);
-		}
+	var channel = this.squareChannels[0];
+	this.nextEvent = Infinity;
+	if (channel.playing) {
+		this.updateSquareChannel(channel, cycles);
+	}
 
-		if (this.enableChannel3 && this.playingChannel3) {
-			if (cycles >= this.channel3Next) {
-				if (this.channel3Write) {
-					var sample = this.waveData[this.channel3Pointer >> 1];
-					this.channel3Sample = (((sample >> ((this.channel3Pointer & 1) << 2)) & 0xF) - 0x8) / 8;
-					this.channel3Pointer = (this.channel3Pointer + 1);
-					if (this.channel3Dimension && this.channel3Pointer >= 64) {
-						this.channel3Pointer -= 64;
-					} else if (!this.channel3Bank && this.channel3Pointer >= 32) {
-						this.channel3Pointer -= 32;
-					} else if (this.channel3Pointer >= 64) {
-						this.channel3Pointer -= 32;
-					}
-				}
-				this.channel3Next += this.channel3Interval;
-				if (this.channel3Interval && this.nextEvent > this.channel3Next) {
-					this.nextEvent = this.channel3Next;
+	channel = this.squareChannels[1];
+	if (channel.playing) {
+		this.updateSquareChannel(channel, cycles);
+	}
+
+	if (this.enableChannel3 && this.playingChannel3) {
+		if (cycles >= this.channel3Next) {
+			if (this.channel3Write) {
+				var sample = this.waveData[this.channel3Pointer >> 1];
+				this.channel3Sample = (((sample >> ((this.channel3Pointer & 1) << 2)) & 0xF) - 0x8) / 8;
+				this.channel3Pointer = (this.channel3Pointer + 1);
+				if (this.channel3Dimension && this.channel3Pointer >= 64) {
+					this.channel3Pointer -= 64;
+				} else if (!this.channel3Bank && this.channel3Pointer >= 32) {
+					this.channel3Pointer -= 32;
+				} else if (this.channel3Pointer >= 64) {
+					this.channel3Pointer -= 32;
 				}
 			}
-			if (this.channel3Timed && cycles >= this.channel3End) {
-				this.playingChannel3 = false;
+			this.channel3Next += this.channel3Interval;
+			if (this.channel3Interval && this.nextEvent > this.channel3Next) {
+				this.nextEvent = this.channel3Next;
 			}
 		}
-
-		if (this.enableChannel4 && this.playingChannel4) {
-			if (this.channel4.timed && cycles >= this.channel4.end) {
-				this.playingChannel4 = false;
-			} else {
-				if (cycles >= this.channel4.next) {
-					this.channel4.lfsr >>= 1;
-					var sample = this.channel4.lfsr & 1;
-					this.channel4.lfsr |= (((this.channel4.lfsr >> 1) & 1) ^ sample) << (this.channel4.width - 1);
-					this.channel4.next += this.channel4.interval;
-					this.channel4.sample = (sample - 0.5) * 2 * this.channel4.volume;
-				}
-				this.updateEnvelope(this.channel4, cycles);
-				if (this.nextEvent > this.channel4.next) {
-					this.nextEvent = this.channel4.next;
-				}
-				if (this.channel4.timed && this.nextEvent > this.channel4.end) {
-					this.nextEvent = this.channel4.end;
-				}
-			}
+		if (this.channel3Timed && cycles >= this.channel3End) {
+			this.playingChannel3 = false;
 		}
 	}
 
-	if (cycles >= this.nextSample) {
-		this.sample();
-		this.nextSample += this.sampleInterval;
+	if (this.enableChannel4 && this.playingChannel4) {
+		if (this.channel4.timed && cycles >= this.channel4.end) {
+			this.playingChannel4 = false;
+		} else {
+			if (cycles >= this.channel4.next) {
+				this.channel4.lfsr >>= 1;
+				var sample = this.channel4.lfsr & 1;
+				this.channel4.lfsr |= (((this.channel4.lfsr >> 1) & 1) ^ sample) << (this.channel4.width - 1);
+				this.channel4.next += this.channel4.interval;
+				this.channel4.sample = (sample - 0.5) * 2 * this.channel4.volume;
+			}
+			this.updateEnvelope(this.channel4, cycles);
+			if (this.nextEvent > this.channel4.next) {
+				this.nextEvent = this.channel4.next;
+			}
+			if (this.channel4.timed && this.nextEvent > this.channel4.end) {
+				this.nextEvent = this.channel4.end;
+			}
+		}
 	}
 
 	this.nextEvent = Math.ceil(this.nextEvent);
-	if ((this.nextEvent < cycles) || (this.nextSample < cycles)) {
+	if (this.nextEvent < cycles) {
 		// STM instructions may take a long time
 		this.updateTimers();
 	}
 };
 
 GameBoyAdvanceAudio.prototype.writeEnable = function(value) {
+	this.mix(this.cpu.cycles);
 	this.enabled = !!value;
 	this.nextEvent = this.cpu.cycles;
-	this.nextSample = this.nextEvent;
 	this.updateTimers();
 	this.core.irq.pollNextEvent();
-	if (this.context) {
-		if (value) {
-			this.jsAudio.connect(this.context.destination);
-		} else {
-			try {
-				this.jsAudio.disconnect(this.context.destination);
-			} catch (e) {
-			}
-		}
-	}
 };
 
 GameBoyAdvanceAudio.prototype.writeSoundControlLo = function(value) {
-	this.masterVolumeLeft = value & 0x7;
-	this.masterVolumeRight = (value >> 4) & 0x7;
-	this.enabledLeft = (value >> 8) & 0xF;
-	this.enabledRight = (value >> 12) & 0xF;
+	this.masterVolumeRight = value & 0x7;
+	this.masterVolumeLeft = (value >> 4) & 0x7;
+	this.enabledRight = (value >> 8) & 0xF;
+	this.enabledLeft = (value >> 12) & 0xF;
 
 	this.setSquareChannelEnabled(this.squareChannels[0], (this.enabledLeft | this.enabledRight) & 0x1);
 	this.setSquareChannelEnabled(this.squareChannels[1], (this.enabledLeft | this.enabledRight) & 0x2);
@@ -639,21 +650,27 @@ GameBoyAdvanceAudio.prototype.appendToFifoB = function(value) {
 };
 
 GameBoyAdvanceAudio.prototype.sampleFifoA = function() {
+	this.mix(this.cpu.cycles);
 	if (this.fifoA.length <= 16) {
 		var dma = this.core.irq.dma[this.dmaA];
 		dma.nextCount = 4;
 		this.core.mmu.serviceDma(this.dmaA, dma);
 	}
-	this.fifoASample = this.fifoA.shift();
+	if (this.fifoA.length) { // Otherwise the last sample keeps sounding
+		this.fifoASample = this.fifoA.shift();
+	}
 };
 
 GameBoyAdvanceAudio.prototype.sampleFifoB = function() {
+	this.mix(this.cpu.cycles);
 	if (this.fifoB.length <= 16) {
 		var dma = this.core.irq.dma[this.dmaB];
 		dma.nextCount = 4;
 		this.core.mmu.serviceDma(this.dmaB, dma);
 	}
-	this.fifoBSample = this.fifoB.shift();
+	if (this.fifoB.length) { // Otherwise the last sample keeps sounding
+		this.fifoBSample = this.fifoB.shift();
+	}
 };
 
 GameBoyAdvanceAudio.prototype.scheduleFIFODma = function(number, info) {
@@ -673,7 +690,59 @@ GameBoyAdvanceAudio.prototype.scheduleFIFODma = function(number, info) {
 	}
 };
 
-GameBoyAdvanceAudio.prototype.sample = function() {
+/**
+ * Adds the sound since the last call, during which nothing about it changed. Every sample
+ * is the average over its whole duration, a momentary value would give a harsh sound.
+ */
+GameBoyAdvanceAudio.prototype.mix = function(until) {
+	if (!(until > this.mixedUntil)) {
+		return;
+	}
+
+	this.updateLevels();
+	var left = this.left;
+	var right = this.right;
+	while (this.nextSample <= until) {
+		var rest = Math.max(this.nextSample - this.mixedUntil, 0);
+		if (this.chunkLength == this.chunkSize) {
+			this.sendChunk();
+		}
+		this.chunks[0][this.chunkLength] = (this.mixedLeft + left * rest) / this.sampleInterval;
+		this.chunks[1][this.chunkLength++] = (this.mixedRight + right * rest) / this.sampleInterval;
+		this.mixedLeft = 0;
+		this.mixedRight = 0;
+		this.mixedUntil = Math.max(this.nextSample, this.mixedUntil);
+		this.nextSample += this.sampleInterval;
+	}
+	this.mixedLeft += left * (until - this.mixedUntil);
+	this.mixedRight += right * (until - this.mixedUntil);
+	this.mixedUntil = until;
+};
+
+/** Sends the sound of this frame on its way. */
+GameBoyAdvanceAudio.prototype.endFrame = function() {
+	this.mix(this.cpu.cycles);
+	this.sendChunk();
+};
+
+GameBoyAdvanceAudio.prototype.sendChunk = function() {
+	if (this.output && this.chunkLength) {
+		this.output({
+			left: this.chunks[0].slice(0, this.chunkLength),
+			right: this.chunks[1].slice(0, this.chunkLength)
+		});
+	}
+	this.chunkLength = 0;
+};
+
+/** Works out what the speakers are fed right now. */
+GameBoyAdvanceAudio.prototype.updateLevels = function() {
+	if (!this.enabled) {
+		this.left = 0;
+		this.right = 0;
+		return;
+	}
+
 	var sampleLeft = 0;
 	var sampleRight = 0;
 	var sample;
@@ -721,6 +790,10 @@ GameBoyAdvanceAudio.prototype.sample = function() {
 		}
 	}
 
+	// The dials only affect the four channels above
+	sampleLeft *= (this.masterVolumeLeft + 1) / 8;
+	sampleRight *= (this.masterVolumeRight + 1) / 8;
+
 	if (this.enableChannelA) {
 		sample = this.fifoASample * this.FIFO_MAX * this.ratioChannelA;
 		if (this.enableLeftChannelA) {
@@ -741,45 +814,8 @@ GameBoyAdvanceAudio.prototype.sample = function() {
 		}
 	}
 
-	var samplePointer = this.samplePointer;
 	sampleLeft *= this.masterVolume / this.SOUND_MAX;
-	sampleLeft = Math.max(Math.min(sampleLeft, 1), -1);
+	this.left = Math.max(Math.min(sampleLeft, 1), -1);
 	sampleRight *= this.masterVolume / this.SOUND_MAX;
-	sampleRight = Math.max(Math.min(sampleRight, 1), -1);
-	if (this.buffers) {
-		this.buffers[0][samplePointer] = sampleLeft;
-		this.buffers[1][samplePointer] = sampleRight;
-	}
-	this.samplePointer = (samplePointer + 1) & this.sampleMask;
-};
-
-GameBoyAdvanceAudio.prototype.audioProcess = function(audioProcessingEvent) {
-	var left = audioProcessingEvent.outputBuffer.getChannelData(0);
-	var right = audioProcessingEvent.outputBuffer.getChannelData(1);
-	if (this.masterEnable) {
-		var i;
-		var o = this.outputPointer;
-		for (i = 0; i < this.bufferSize; ++i, o += this.resampleRatio * this.speed) {
-			if (o >= this.maxSamples) {
-				o -= this.maxSamples;
-			}
-			if ((o | 0) == this.samplePointer) {
-				++this.backup;
-				break;
-			}
-			left[i] = this.buffers[0][o | 0];
-			right[i] = this.buffers[1][o | 0];
-		}
-		for (; i < this.bufferSize; ++i) {
-			left[i] = 0;
-			right[i] = 0;
-		}
-		this.outputPointer = o;
-		++this.totalSamples;
-	} else {
-		for (i = 0; i < this.bufferSize; ++i) {
-			left[i] = 0;
-			right[i] = 0;
-		}
-	}
+	this.right = Math.max(Math.min(sampleRight, 1), -1);
 };
