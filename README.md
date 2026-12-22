@@ -1,95 +1,132 @@
-# 🕹️ PokePlay Arcade: The Ultimate Browser GBA Experience
+<div align="center">
 
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![GBA Engine](https://img.shields.io/badge/Engine-Handheld_GBA-red.svg)
-![Optimized for Mobile](https://img.shields.io/badge/Optimization-Mobile_Ready-green.svg)
+# PokePlay
 
-A visually stunning, portfolio-grade Game Boy Advance emulator designed for the modern web. PokePlay Arcade combines nostalgic 32-bit gaming with a premium "Glassmorphism" interface, providing a clean, distraction-free experience across Desktop, Tablet, and Mobile.
+### Game Boy Advance games, right in your browser.
 
----
+Open the page, pick a game, play. On your computer, tablet or phone.<br>
+Nothing to install and no account needed.
 
-## ✨ Features that "Wow"
+[![Play now](https://img.shields.io/badge/▶_PLAY_NOW-ff6a4d?style=for-the-badge)](https://game-boy-advance-emu-on-browser.vercel.app)
 
-### 🎨 Visual Excellence
-- **Cinematic UI**: A sleek, dark-themed dashboard with glassmorphic effects and fluid transitions.
-- **Dynamic GBA Shell**: An interactive 3D-breathing model for keybindings and controls.
-- **Retro-Modern Fusion**: Beautiful typography (Inter/Roboto) paired with classic pixel-art accents.
+![Vanilla JavaScript](https://img.shields.io/badge/Vanilla-JavaScript-9bdcff?style=flat-square&labelColor=0b151c)
+![No dependencies](https://img.shields.io/badge/Dependencies-none-9bdcff?style=flat-square&labelColor=0b151c)
+![No build step](https://img.shields.io/badge/Build_step-none-9bdcff?style=flat-square&labelColor=0b151c)
+![Works on](https://img.shields.io/badge/Works_on-computer_·_tablet_·_phone-9bdcff?style=flat-square&labelColor=0b151c)
 
-### 🎮 Superior Emulation
-- **Pixel-Perfect Scaling**: Auto-adjusting canvas with hardware-accelerated GPU scaling.
-- **Zero-Latency Audio**: Optimized for mobile browsers with high-stability buffering.
-- **Save State Engine**: 10 save states per game: the last 3 quick saves, which replace themselves, and 7 slots that only change when you say so. Each one is a complete snapshot of the machine, kept in IndexedDB, so it survives closing the browser.
-- **Advanced Core**: Multi-speed support (1×, 2×, 4×) and high-accuracy cycle timing.
+<img src="docs/hero.jpg" alt="PokePlay running on a computer and on a phone" width="100%">
 
-### 📱 Handheld Engine (Mobile/Tablet)
-- **Fluid Layout**: Seamless transition between Portrait and Landscape modes.
-- **Responsive Controls**: Touch buttons that scale with the device, with a layout editor to move and resize them.
-- **Auto-Fullscreen**: Native immersive mode triggered on game launch for a true handheld feel.
-- **Performance Mode**: Intelligently disables heavy CSS effects during gameplay to maximize FPS on mobile GPUs.
+</div>
 
----
+## What you can do with it
 
-## 🚀 Getting Started
+| | |
+| :-- | :-- |
+| 🎮 **Play right away** | Choose from the games on the front page, or open your own `.gba` file. |
+| 💾 **Save at any moment** | 10 save states for every game, on top of the game's own saves. |
+| 📱 **Play on any screen** | Touch controls on phones and tablets, keyboard on computers. |
+| ⏩ **Skip the slow parts** | 2×, 4× and 8× speed, and the music keeps its normal pitch. |
+| 🛠️ **Make it yours** | Copy the project, add your own games and host your own arcade. |
 
-PokePlay is built with zero dependencies, requiring only a simple local server to handle file reading and audio processing.
+## Start playing
 
-### 1. Serving Locally
+1. Open **[PokePlay](https://game-boy-advance-emu-on-browser.vercel.app)**.
+2. Pick a game, or choose **Open a .gba file**.
+3. The first time, a short guide shows the controls for the device you are on.
+
+<img src="docs/library.jpg" alt="The games page" width="100%">
+
+### Made for your thumbs
+
+Hold your phone upright, or turn it sideways for a bigger picture. If a button is out of reach, move or resize it with **Menu → Edit layout**.
+
+<img src="docs/phone-side.jpg" alt="Touch controls on a phone held sideways" width="100%">
+
+### Made for your keyboard
+
+<img src="docs/guide.jpg" alt="The guide showing all keyboard controls" width="100%">
+
+| Game | Key | | Player | Key |
+| :-- | :-- | :-: | :-- | :-- |
+| Move | Arrow keys | | Quick save | `F5` |
+| A / B | `Z` / `X` | | Quick load | `F8` |
+| L / R | `A` / `S` | | Load slot 1–7 | `1` – `7` |
+| Start | `Enter` | | Save to slot 1–7 | `Shift` + `1` – `7` |
+| Select | `Backspace` | | Fullscreen / Pause | `F` / `P` |
+| | | | Restart | `R` twice |
+
+The game buttons and most player keys can be changed under **How to play → Change keys**.
+
+## Never lose your progress
+
+- **3 quick saves.** One press saves the exact moment. The last three are kept, and a new one replaces the oldest.
+- **7 save slots.** These stay until you replace or delete them.
+- **Keep.** Copies a quick save to an empty slot.
+- **Undo.** Loaded the wrong save? Go straight back to where you were.
+
+Saves stay in your own browser and are never uploaded. That also means they don't follow you to another device, and clearing the site's data deletes them.
+
+## Host your own
+
+It is a plain website, so there is nothing to build.
+
 ```bash
-# Using Node/NPM (Recommended)
+git clone https://github.com/GauravGit-007/Game-Boy-Advance-Emu-on-Browser.git
+cd Game-Boy-Advance-Emu-on-Browser
 npx serve .
-
-# Using Python
-python -m http.server 8080
-
-# Or use "Live Server" extension in VS Code
 ```
 
-### 2. Loading Your Cartridge
-1. Pick a game on the **Games** page, or choose **Open a .gba file**. Dropping a file anywhere on the page works too.
-2. The first time, a short guide shows the controls for your phone, tablet or computer. Reopen it with **How to play**.
+Then open the address it prints. To put your own copy online, fork the repo and import it into any static host, such as Vercel. Use an `https` address, because browsers only give sound its own thread there.
 
----
+**Add a game to the front page:** put the game and a poster in the project, then add an entry to [`pokeplay/games.js`](pokeplay/games.js):
 
-## ⌨️ Pro Controls
+```js
+{
+  id: 'my_game', title: 'My Game', genre: 'Puzzle',
+  file: 'gba games list/my-game.gba',
+  poster: 'posters/my-game.png',
+  desc: 'One line about the game.'
+}
+```
 
-### Desktop Mapping
-| Action | Key |
-| :--- | :--- |
-| **D-Pad** | `Arrow Keys` |
-| **A / B** | `Z` / `X` |
-| **L / R** | `A` / `S` |
-| **START** | `Enter` |
-| **SELECT** | `Backspace` |
-| **FULLSCREEN** | `F` |
-| **QUICK SAVE / QUICK LOAD** | `F5` / `F8` |
-| **LOAD SLOT 1–7** | `1` – `7` |
-| **SAVE TO SLOT 1–7** | `Shift` + `1` – `7` |
-| **PAUSE** | `P` |
-| **RESTART** | `R` twice |
+## How it works
 
-> [!TIP]
-> **PRO TIP**: Master your control keys, hit **[F]** for Fullscreen, and dive into the uncompromised Arcade Experience!
+The whole console is recreated in JavaScript and runs on your device.
 
----
+```mermaid
+flowchart LR
+    ROM[Game file] --> CPU[Processor<br>ARM7TDMI]
+    KEYS[Keyboard or touch] --> CPU
+    CPU <--> MEM[Memory, timers<br>and cartridge]
+    CPU --> VIDEO[Graphics] --> CANVAS[Canvas]
+    CPU --> SOUND[Sound] --> AUDIO[Audio thread]
+    MEM <--> SAVES[(Saves in<br>your browser)]
+```
 
-## 🛠️ Technology Stack
+| Where | What |
+| :-- | :-- |
+| [`pokeplay/gba/`](pokeplay/gba) | The emulator: processor, memory, graphics and sound |
+| [`pokeplay/gba/audio-stream.js`](pokeplay/gba/audio-stream.js) | Keeps the sound smooth, also at other speeds |
+| [`pokeplay/savestates.js`](pokeplay/savestates.js) | Stores save states |
+| [`pokeplay/app.js`](pokeplay/app.js) | The interface: controls, menus and save slots |
+| [`pokeplay/games.js`](pokeplay/games.js) | The list of games |
 
-- **Core Logic**: Vanilla JavaScript (GBA.js Core)
-- **Styling**: Modern CSS3 (Grid, Flexbox, Variable Tokens)
-- **Storage**: IndexedDB (save states), localStorage (in-game saves and settings)
-- **Audio**: Web Audio API (AudioWorklet)
-- **Graphics**: HTML5 Canvas (2D Context)
+## Good to know
 
----
+- *Super Mario Bros. (Classic NES)* crashes when it starts.
+- Trading and battling over a link cable are not supported.
+- 8× is a maximum. How fast a game really runs depends on the game and your device.
 
-## ⚖️ Legal & Copyright
+Found something else? [Open an issue](https://github.com/GauravGit-007/Game-Boy-Advance-Emu-on-Browser/issues) and mention the game, your device and your browser.
 
-PokePlay Arcade is an open-source educational project.
+## Credits and legal
 
-- **Emulator Core**: Based on the MIT Licensed GBA.js by `endrift`.
-- **Legal Notice**: Games belong to their respective owners. This project is not affiliated with Nintendo.
-- **Usage**: No data is ever uploaded to a server; all processing happens locally on the user's machine.
+The emulator core is based on [GBA.js](https://github.com/endrift/gbajs) by Jeffrey Pfau (endrift), under the [BSD 2-Clause licence](pokeplay/gba/COPYING).
 
----
+Games belong to their respective owners. This project is made for learning and is not affiliated with Nintendo.
 
-*Crafted with 🕹️ by Gaurav — [Portfolio Project]*
+<div align="center">
+
+Made by **Gaurav**
+
+</div>
